@@ -1,0 +1,106 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7
+    container_name: fitstake-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: example
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - fitstake-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fitstake-backend
+    ports:
+      - "8000:8000"
+    environment:
+      # Strava API
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID}
+      STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET}
+      STRAVA_REDIRECT_URI: http://localhost:8000/strava/callback
+      
+      # Frontend URL for OAuth redirects
+      FRONTEND_URL: http://localhost:3000
+      
+      # MongoDB
+      MONGODB_URI: mongodb://root:example@mongodb:27017/fitstake?authSource=admin
+      
+      # Algorand
+      ALGORAND_NODE_URL: ${ALGORAND_NODE_URL:-https://testnet-api.algonode.cloud}
+      ALGORAND_NODE_TOKEN: ${ALGORAND_NODE_TOKEN:-}
+      
+      # Smart Contracts
+      STAKE_CONTRACT_APP_ID: ${STAKE_CONTRACT_APP_ID}
+      
+      # Oracle Account
+      ORACLE_MNEMONIC: ${ORACLE_MNEMONIC}
+      
+      # Scheduler
+      CRON_INTERNAL_TOKEN: ${CRON_INTERNAL_TOKEN:-fitstake-internal-scheduler-token}
+      SCHEDULER_API_BASE_URL: http://backend:8000
+      RUN_SCHEDULER_ON_STARTUP: "true"
+      
+      # Server
+      PORT: 8000
+    
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    
+    volumes:
+      - ./backend:/app
+    
+    networks:
+      - fitstake-network
+    
+    command: python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app
+
+  # Next.js Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: fitstake-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_ALGORAND_NODE_URL: ${NEXT_PUBLIC_ALGORAND_NODE_URL:-https://testnet-api.algonode.cloud}
+      NEXT_PUBLIC_ALGORAND_INDEXER_URL: ${NEXT_PUBLIC_ALGORAND_INDEXER_URL:-https://testnet-idx.algonode.cloud}
+      NEXT_PUBLIC_STAKE_APP_ID: ${NEXT_PUBLIC_STAKE_APP_ID}
+      NEXT_PUBLIC_REWARD_POOL_APP_ID: ${NEXT_PUBLIC_REWARD_POOL_APP_ID}
+    
+    depends_on:
+      - backend
+    
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    
+    networks:
+      - fitstake-network
+    
+    command: npm run dev
+
+volumes:
+  mongodb_data:
+
+networks:
+  fitstake-network:
+    driver: bridge
